@@ -16,4 +16,4 @@ MonoBehaviour:
   - {fileID: 102900000, guid: e7b8067fb5ae945f38ef9c462d445519, type: 3}
   m_exportFileName: PackageExporter
   m_exportOptions: 2
-  m_folderPath: /Users/dmytroudovychenko/Dev/Temp
+  m_folderPath: Exports

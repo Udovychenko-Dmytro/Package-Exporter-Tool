@@ -13,12 +13,14 @@ using System.IO;
 
 namespace DmytroUdovychenko.PackageExporterTool
 {
-    public class PackageExportWindow : EditorWindow
+    public class PackageExporterWindow : EditorWindow
     {
         private enum WindowMode { ListViewMode, EditMode }
 
         private WindowMode m_currentMode = WindowMode.ListViewMode;
         private PackageExportSettings m_packageExportSettings;
+        private Vector2 m_listScrollPosition;
+        private Vector2 m_editScrollPosition;
 
         private GUIStyle m_openButtonStyle;
         private GUIStyle m_exportButtonStyle;
@@ -31,7 +33,7 @@ namespace DmytroUdovychenko.PackageExporterTool
         [MenuItem(PackageExporterConfig.ButtonPath)]
         public static void ShowWindow()
         {
-            GetWindow<PackageExportWindow>("Package Exporter");
+            GetWindow<PackageExporterWindow>("Package Exporter");
         }
 
         private void OnEnable()
@@ -91,7 +93,10 @@ namespace DmytroUdovychenko.PackageExporterTool
             EditorGUILayout.LabelField("Package Export Configurations", EditorStyles.boldLabel);
 
             List<PackageExportSettings> settingsToDelete = new List<PackageExportSettings>();
+            PackageExportSettings settingsToDuplicate = null;
             Color originalBackgroundColor = GUI.backgroundColor;
+
+            m_listScrollPosition = EditorGUILayout.BeginScrollView(m_listScrollPosition);
 
             foreach (PackageExportSettings settings in m_packageExportSettingsList)
             {
@@ -117,7 +122,8 @@ namespace DmytroUdovychenko.PackageExporterTool
                 GUI.backgroundColor = PackageExporterConfig.DuplicateButtonColor;
                 if (GUILayout.Button("Duplicate", m_duplicateButtonStyle, GUILayout.Width(PackageExporterConfig.MenuButtonSize)))
                 {
-                    DuplicateConfiguration(settings);
+                    // Defer the mutation until after foreach has finished.
+                    settingsToDuplicate = settings;
                 }
                 GUI.backgroundColor = originalBackgroundColor;
 
@@ -137,6 +143,13 @@ namespace DmytroUdovychenko.PackageExporterTool
                 EditorGUILayout.EndHorizontal();
             }
 
+            EditorGUILayout.EndScrollView();
+
+            if (settingsToDuplicate != null)
+            {
+                DuplicateConfiguration(settingsToDuplicate);
+            }
+
             if (settingsToDelete.Count > 0)
             {
                 foreach (PackageExportSettings settings in settingsToDelete)
@@ -146,6 +159,16 @@ namespace DmytroUdovychenko.PackageExporterTool
 
                 // Reload configurations to refresh the list after deletion
                 LoadConfigurations();
+            }
+
+            if (m_packageExportSettingsList.Count > 0)
+            {
+                GUI.backgroundColor = PackageExporterConfig.ExportButtonColor;
+                if (GUILayout.Button("Export All", m_exportButtonStyle))
+                {
+                    PackageExporter.ExportAllDelayed(m_packageExportSettingsList);
+                }
+                GUI.backgroundColor = originalBackgroundColor;
             }
 
             if (GUILayout.Button("Create New Configuration"))
@@ -172,15 +195,26 @@ namespace DmytroUdovychenko.PackageExporterTool
             }
 
             string assetName = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(m_packageExportSettings));
-            string newAssetName = EditorGUILayout.TextField("Config Name:", assetName);
-            if (newAssetName != assetName)
+            // Delayed field: rename once on Enter/focus loss instead of on every keystroke
+            string newAssetName = EditorGUILayout.DelayedTextField("Config Name:", assetName);
+            if (newAssetName != assetName && !string.IsNullOrWhiteSpace(newAssetName))
             {
                 string assetPath = AssetDatabase.GetAssetPath(m_packageExportSettings);
-                AssetDatabase.RenameAsset(assetPath, newAssetName);
-                AssetDatabase.SaveAssets();
+                string renameError = AssetDatabase.RenameAsset(assetPath, newAssetName);
+
+                if (string.IsNullOrEmpty(renameError))
+                {
+                    AssetDatabase.SaveAssets();
+                }
+                else
+                {
+                    Debug.LogError($"PackageExporter: Failed to rename configuration: {renameError}");
+                }
             }
 
             EditorGUILayout.Space(5);
+
+            m_editScrollPosition = EditorGUILayout.BeginScrollView(m_editScrollPosition);
 
             EditorGUI.BeginChangeCheck();
 
@@ -200,11 +234,21 @@ namespace DmytroUdovychenko.PackageExporterTool
             {
                 EditorUtility.SetDirty(m_packageExportSettings);
             }
+
+            EditorGUILayout.EndScrollView();
         }
 
         private void LoadConfigurations()
         {
             m_packageExportSettingsList.Clear();
+
+            // On a fresh install the Configs folder does not exist yet;
+            // FindAssets logs an error when given a nonexistent search folder
+            if (!AssetDatabase.IsValidFolder(PackageExporterConfig.ConfigFolderPath))
+            {
+                return;
+            }
+
             string[] guids = AssetDatabase.FindAssets("t:PackageExportSettings", new string[] { PackageExporterConfig.ConfigFolderPath });
 
             foreach (string guid in guids)
@@ -217,6 +261,11 @@ namespace DmytroUdovychenko.PackageExporterTool
                     m_packageExportSettingsList.Add(settings);
                 }
             }
+
+            m_packageExportSettingsList.Sort((left, right) => string.Compare(
+                AssetDatabase.GetAssetPath(left),
+                AssetDatabase.GetAssetPath(right),
+                System.StringComparison.OrdinalIgnoreCase));
         }
 
         private void DuplicateConfiguration(PackageExportSettings originalSettings)
@@ -227,6 +276,7 @@ namespace DmytroUdovychenko.PackageExporterTool
             
             string originalName = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(originalSettings));
             string uniqueAssetPath = AssetDatabase.GenerateUniqueAssetPath($"{PackageExporterConfig.ConfigFolderPath}/{originalName}_duplicate.asset");
+            newSettings.SetExportFileName(Path.GetFileNameWithoutExtension(uniqueAssetPath));
             
             AssetDatabase.CreateAsset(newSettings, uniqueAssetPath);
             AssetDatabase.SaveAssets();
@@ -240,6 +290,7 @@ namespace DmytroUdovychenko.PackageExporterTool
 
             PackageExportSettings newSettings = ScriptableObject.CreateInstance<PackageExportSettings>();
             string uniqueAssetPath = AssetDatabase.GenerateUniqueAssetPath($"{PackageExporterConfig.ConfigFolderPath}/NewPackageExportSettings.asset");
+            newSettings.SetExportFileName(Path.GetFileNameWithoutExtension(uniqueAssetPath));
 
             AssetDatabase.CreateAsset(newSettings, uniqueAssetPath);
             AssetDatabase.SaveAssets();

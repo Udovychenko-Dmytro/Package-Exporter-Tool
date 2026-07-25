@@ -6,9 +6,16 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Unity-2021.3%2B-black?logo=unity" alt="Unity Version" />
+  <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?logo=unity" alt="Unity Version" />
+  <img src="https://img.shields.io/badge/Version-1.1.0-blue" alt="Package Version" />
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License" />
   <img src="https://img.shields.io/badge/Platform-Editor%20Only-blue" alt="Platform" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/Udovychenko-Dmytro/Package-Exporter-Tool/releases/download/v1.1.0/PackageExporter-1.1.0.unitypackage">
+    <img src="https://img.shields.io/badge/Download-Package%20Exporter%201.1.0-2ea44f?style=for-the-badge&logo=unity" alt="Download Package Exporter 1.1.0" />
+  </a>
 </p>
 
 ---
@@ -50,21 +57,26 @@ Stop manually selecting assets for every export. Create reusable export presets 
 ### 🚀 Export Features
 
 - **One-Click Export** - Export packages instantly from any configuration
-- **Preview Before Export** - Review included assets, individual sizes, and total package size
+- **Export All** - Export every configuration in a validated batch
+- **CI-Friendly** - Headless batch export via the Unity command line
+- **Preview Before Export** - Review included assets, dependencies, individual sizes, and total package size
 - **Drag-and-Drop Support** - Add assets naturally with automatic duplicate prevention
 - **Full Export Control** - Configure all Unity ExportPackageOptions (Recurse, IncludeDependencies, etc.)
 - **Custom File Naming** - Set unique names and paths for each export configuration
+- **Portable Paths** - Project-local destinations are stored relative to the project root
+- **Safe Output** - Conflicting destinations are rejected and completed packages replace existing files atomically
 
 ---
 
 ## 📸 Screenshots
 
 The plugin features an intuitive interface with two modes:
-Assets/DmytroUdovychenko/PackageExporter/Documentation
 
-- **Screenshot_1.png** - List view showing all export configurations
-- **Screenshot_2.png** - Edit mode with asset management and preview
-- **Screenshot_3.png** - Export preview with detailed package information
+![List view with Export All](Assets/DmytroUdovychenko/PackageExporter/Documentation/Screenshot_1.png)
+
+![Configuration editor](Assets/DmytroUdovychenko/PackageExporter/Documentation/Screenshot_2.png)
+
+![Dependency-aware export preview](Assets/DmytroUdovychenko/PackageExporter/Documentation/Screenshot_3.png)
 
 ---
 
@@ -72,7 +84,7 @@ Assets/DmytroUdovychenko/PackageExporter/Documentation
 
 | Requirement | Version |
 |-------------|---------|
-| **Unity** | 2021.3 or newer (tested on 2021.3 LTS) |
+| **Unity** | 2022.3 or newer (release built and validated with 2022.3.62f3) |
 | **Platform** | Editor-only (Windows, macOS, Linux) |
 | **Dependencies** | None - uses Unity's built-in APIs |
 
@@ -109,12 +121,12 @@ Choose one of these methods:
 
 ### 4. Configure Export Settings
 - Click **`Choose Package Export Path`** to select the destination folder
-- Set a custom **`Export File Name`** (or use the default config name)
+- Set a custom **`Export File Name`** (or use the default config name). New configurations export to the project-root `Exports` folder.
 - Configure **`Export Options`**:
   - ✅ **Recurse** - Include subdirectories in folders
   - ✅ **IncludeDependencies** - Automatically include asset dependencies
   - ✅ **IncludeLibraryAssets** - Include assets from Library folder
-  - ✅ **Interactive** - Show Unity's export dialog (for advanced control)
+  - ✅ **Interactive** - Show Unity's export dialog for a single export; Export All and CI disable this asynchronous option automatically
 
 ### 5. Preview and Export
 **Option 1 - Quick Export:**
@@ -138,8 +150,10 @@ Choose one of these methods:
 
 ```
 Assets/DmytroUdovychenko/PackageExporter/
+├── LICENSE.md
 ├── Scripts/
 │   └── Editor/
+│       ├── DmytroUdovychenko.PackageExporter.Editor.asmdef
 │       ├── PackageExporterConfig.cs          # Global configuration constants
 │       ├── PackageExportSettings.cs          # ScriptableObject preset class
 │       ├── PackageExporterWindow.cs          # Main editor window (dual-mode)
@@ -148,6 +162,8 @@ Assets/DmytroUdovychenko/PackageExporter/
 │       └── PackageExportPreviewWindow.cs     # Preview window for export details
 └── Configs/                                  # Default location for export presets
 ```
+
+Repository-only EditMode tests live under `Assets/Tests/PackageExporter/Editor` and are intentionally excluded from the Asset Store package.
 
 ---
 
@@ -162,8 +178,21 @@ Each preset supports Unity's standard `ExportPackageOptions`:
 | **Recurse** | Include all subdirectories when exporting folders |
 | **IncludeDependencies** | Automatically include dependencies of selected assets |
 | **IncludeLibraryAssets** | Include assets from the Library folder (rarely needed) |
-| **Interactive** | Show Unity's export dialog for fine-tuned control |
+| **Interactive** | Show Unity's asynchronous export dialog for a single export; automatically removed from Export All and CI |
 | **Default** | Unity's default export behavior |
+
+The preview sums unique source files under `Assets` and labels the result as an estimate. Unity may also embed generated Library data or package dependencies that cannot be measured reliably before export.
+
+### Command-Line Export (CI)
+
+All configurations in the project can be exported headlessly:
+
+```bash
+Unity -batchmode -projectPath <project path> \
+  -executeMethod DmytroUdovychenko.PackageExporterTool.PackageExporter.ExportAllFromCommandLine
+```
+
+The editor exits with code `0` only when every configuration produces a fresh, non-empty package. Missing configurations, invalid assets, invalid paths, and duplicate output destinations return code `1`. The `Interactive` option is ignored in this mode so CI cannot wait on a dialog.
 
 ### Customizing the Interface
 
@@ -204,7 +233,7 @@ You can modify visual settings in `PackageExporterConfig.cs`:
 
 ### Export Path Issues
 - **Folder Creation** - The plugin automatically creates missing folders
-- **Invalid Characters** - Avoid special characters in file names
+- **Invalid Characters** - File names are checked against Windows, macOS, and Linux restrictions
 - **Long Paths** - Windows has a 260-character path limit
 
 ---
@@ -222,7 +251,7 @@ The plugin uses a **ScriptableObject-based architecture** for persistent configu
 
 ## 📄 License
 
-**MIT License** © 2024 Dmytro Udovychenko
+**MIT License** © 2024 Dmytro Udovychenko. See [`LICENSE.md`](Assets/DmytroUdovychenko/PackageExporter/LICENSE.md).
 
 This plugin is provided "as-is" without warranty. You are free to use, modify, and distribute it in your projects, including commercial projects.
 
@@ -249,6 +278,17 @@ Your feedback drives development and helps other developers discover this tool!
 ---
 
 ## 📝 Changelog
+
+### Version 1.1.0 (2026-07-24)
+- Added Export All and headless CI export with meaningful exit codes
+- Added output collision detection and atomic replacement of completed packages
+- Added portable project-relative export paths and a safe `Exports` default
+- Added dependency-aware preview with unique size calculation
+- Added file-name and missing-asset validation
+- Added Editor/test assembly definitions and automated EditMode coverage
+- Added a compatibility alias for the original `PackageExportWindow` API
+
+> Integration note: scripts in a custom assembly definition that call Package Exporter APIs must reference `DmytroUdovychenko.PackageExporter.Editor`.
 
 ### Version 1.0.0 (Initial Release)
 - Configuration-based export preset system

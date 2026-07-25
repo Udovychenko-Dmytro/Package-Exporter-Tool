@@ -1,0 +1,8 @@
+*.pdf binary
+*.png binary
+*.unitypackage binary
+
+# Unity serialised YAML uses trailing spaces for empty values.
+*.asset -whitespace
+*.meta -whitespace
+ProjectSettings/** -whitespace

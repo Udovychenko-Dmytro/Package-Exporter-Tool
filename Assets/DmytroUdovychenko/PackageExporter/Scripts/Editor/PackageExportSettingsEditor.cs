@@ -39,6 +39,8 @@ namespace DmytroUdovychenko.PackageExporterTool
                 CreateButtonStyles();
             }
 
+            serializedObject.Update();
+
             PackageExportSettings settings = (PackageExportSettings)target;
 
             Color originalBackgroundColor = GUI.backgroundColor;
@@ -59,6 +61,7 @@ namespace DmytroUdovychenko.PackageExporterTool
 
                 if (!string.IsNullOrEmpty(path))
                 {
+                    Undo.RecordObject(settings, "Change Package Export Path");
                     settings.SetFolderPath(path);
                     EditorUtility.SetDirty(settings);
                 }
@@ -79,15 +82,69 @@ namespace DmytroUdovychenko.PackageExporterTool
             GUI.backgroundColor = originalBackgroundColor;
 
             GUILayout.Space(5);
-            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_exportFileName"), true);
+            SerializedProperty exportFileNameProperty = serializedObject.FindProperty("m_exportFileName");
+            EditorGUI.BeginChangeCheck();
+            EditorGUILayout.PropertyField(exportFileNameProperty, true);
+            if (EditorGUI.EndChangeCheck())
+            {
+                exportFileNameProperty.stringValue =
+                    PackageExportSettings.NormalizeExportFileName(exportFileNameProperty.stringValue);
+            }
+
+            if (!PackageExportSettings.TryValidateExportFileName(
+                    exportFileNameProperty.stringValue,
+                    out string fileNameError))
+            {
+                EditorGUILayout.HelpBox(fileNameError, MessageType.Error);
+            }
+
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_exportOptions"), true);
             
             DrawDragAndDropZone(settings);
 
             GUILayout.Space(5);
+            DrawMissingAssetsWarning();
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_assetsToExport"), true);
 
             serializedObject.ApplyModifiedProperties();
+        }
+
+        private void DrawMissingAssetsWarning()
+        {
+            SerializedProperty assetsProperty = serializedObject.FindProperty("m_assetsToExport");
+            int missingCount = 0;
+
+            for (int i = 0; i < assetsProperty.arraySize; i++)
+            {
+                if (assetsProperty.GetArrayElementAtIndex(i).objectReferenceValue == null)
+                {
+                    missingCount++;
+                }
+            }
+
+            if (missingCount == 0)
+            {
+                return;
+            }
+
+            EditorGUILayout.HelpBox(
+                $"{missingCount} asset reference(s) in the export list are missing or empty. The export will be aborted until they are fixed or removed.",
+                MessageType.Warning);
+
+            if (GUILayout.Button("Remove Missing References"))
+            {
+                for (int i = assetsProperty.arraySize - 1; i >= 0; i--)
+                {
+                    if (assetsProperty.GetArrayElementAtIndex(i).objectReferenceValue == null)
+                    {
+                        assetsProperty.DeleteArrayElementAtIndex(i);
+                    }
+                }
+
+                serializedObject.ApplyModifiedProperties();
+            }
+
+            GUILayout.Space(5);
         }
 
         private void DrawDragAndDropZone(PackageExportSettings settings)
@@ -175,11 +232,25 @@ namespace DmytroUdovychenko.PackageExporterTool
                         
                         foreach (Object draggedObject in DragAndDrop.objectReferences)
                         {
-                            if (draggedObject != null && !allAssets.Contains(draggedObject))
+                            if (draggedObject == null || allAssets.Contains(draggedObject))
                             {
-                                allAssets.Add(draggedObject);
-                                newAssetsCount++;
+                                continue;
                             }
+
+                            string draggedAssetPath = AssetDatabase.GetAssetPath(draggedObject);
+
+                            // Scene objects and immutable package assets cannot be included
+                            // in a legacy .unitypackage export.
+                            if (!AssetDatabase.Contains(draggedObject) ||
+                                !PackageExporter.IsExportableAssetPath(draggedAssetPath))
+                            {
+                                Debug.LogWarning(
+                                    $"PackageExporter: '{draggedObject.name}' is not an exportable asset under the project's Assets folder and was skipped.");
+                                continue;
+                            }
+
+                            allAssets.Add(draggedObject);
+                            newAssetsCount++;
                         }
 
                         if (newAssetsCount > 0)
