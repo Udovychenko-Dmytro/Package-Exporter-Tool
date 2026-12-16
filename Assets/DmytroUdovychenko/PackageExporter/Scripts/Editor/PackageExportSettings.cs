@@ -39,6 +39,9 @@ namespace DmytroUdovychenko.PackageExporterTool
         [Tooltip("Options passed to Unity's package exporter.")]
         [SerializeField] private ExportPackageOptions m_exportOptions = ExportPackageOptions.Recurse;
 
+        [Tooltip("Fail the export if the destination already exists. Requires a non-interactive export.")]
+        [SerializeField] private bool m_protectExistingPackage;
+
         [HideInInspector] [SerializeField] private string m_folderPath = DefaultExportFolderPath;
 
         /// <summary>
@@ -50,6 +53,11 @@ namespace DmytroUdovychenko.PackageExporterTool
         /// Gets the Unity export package options (e.g., Recurse, IncludeDependencies).
         /// </summary>
         public ExportPackageOptions ExportOptions => m_exportOptions;
+
+        public bool ProtectExistingPackage => m_protectExistingPackage;
+
+        internal bool HasMissingAssets => m_assetsToExport == null || m_assetsToExport.Length == 0 ||
+                                          Array.Exists(m_assetsToExport, asset => asset == null);
 
         /// <summary>
         /// Gets the configured export folder. Project-local folders are stored relative to
@@ -100,6 +108,11 @@ namespace DmytroUdovychenko.PackageExporterTool
 
             string normalizedPath = TrimTrailingDirectorySeparators(
                 NormalizeDirectorySeparators(folderPath.Trim()));
+            if (!IsCompatibleFolder(normalizedPath))
+            {
+                return normalizedPath;
+            }
+
             string projectRoot = GetProjectRootPath();
 
             try
@@ -140,7 +153,7 @@ namespace DmytroUdovychenko.PackageExporterTool
         /// <param name="newExportFileName">The package file name.</param>
         public void SetExportFileName(string newExportFileName)
         {
-            m_exportFileName = NormalizeExportFileName(newExportFileName);
+            m_exportFileName = StripPackageExtension(newExportFileName?.Trim());
         }
 
         /// <summary>
@@ -156,6 +169,19 @@ namespace DmytroUdovychenko.PackageExporterTool
             if (string.IsNullOrWhiteSpace(m_folderPath))
             {
                 error = "The export folder is empty.";
+                return false;
+            }
+
+            // Never reinterpret a padded absolute path as a project-relative destination.
+            if (m_folderPath != m_folderPath.Trim())
+            {
+                error = "The export folder cannot start or end with whitespace. Choose the folder again.";
+                return false;
+            }
+
+            if (!IsCompatibleFolder(NormalizeDirectorySeparators(m_folderPath)))
+            {
+                error = $"The export folder '{m_folderPath}' cannot be resolved on this machine. Choose a local folder or a project-relative path.";
                 return false;
             }
 
@@ -178,6 +204,23 @@ namespace DmytroUdovychenko.PackageExporterTool
                 error = $"The export path is invalid: {exception.Message}";
                 return false;
             }
+        }
+
+        // A foreign absolute path must never become a relative folder in this project.
+        private static bool IsCompatibleFolder(string folder)
+        {
+            bool windows = Application.platform == RuntimePlatform.WindowsEditor;
+            if (folder.Length >= 2 && char.IsLetter(folder[0]) && folder[1] == ':')
+            {
+                return windows && folder.Length >= 3 && folder[2] == '/';
+            }
+
+            if (folder.StartsWith("//", StringComparison.Ordinal))
+            {
+                return windows;
+            }
+
+            return !windows || !folder.StartsWith("/", StringComparison.Ordinal);
         }
 
         internal static bool TryValidateExportFileName(string fileName, out string error)
@@ -237,23 +280,16 @@ namespace DmytroUdovychenko.PackageExporterTool
             return true;
         }
 
-        internal static string NormalizeExportFileName(string fileName)
+        private static string StripPackageExtension(string fileName)
         {
-            if (fileName == null)
+            if (string.IsNullOrEmpty(fileName))
             {
                 return string.Empty;
             }
 
-            string normalizedFileName = fileName.Trim();
-
-            if (normalizedFileName.EndsWith(UnityPackageExtension, StringComparison.OrdinalIgnoreCase))
-            {
-                normalizedFileName = normalizedFileName.Substring(
-                    0,
-                    normalizedFileName.Length - UnityPackageExtension.Length);
-            }
-
-            return normalizedFileName;
+            return fileName.EndsWith(UnityPackageExtension, StringComparison.OrdinalIgnoreCase)
+                ? fileName.Substring(0, fileName.Length - UnityPackageExtension.Length)
+                : fileName;
         }
 
         internal static string GetProjectRootPath()
@@ -280,7 +316,8 @@ namespace DmytroUdovychenko.PackageExporterTool
 
         private void OnValidate()
         {
-            m_exportFileName = NormalizeExportFileName(m_exportFileName);
+            // Keep spaces while typing a multi-word name. Validation rejects outer whitespace.
+            m_exportFileName = StripPackageExtension(m_exportFileName);
         }
 
         /// <summary>
@@ -305,6 +342,7 @@ namespace DmytroUdovychenko.PackageExporterTool
             
             newSettings.m_exportFileName = m_exportFileName;
             newSettings.m_exportOptions = m_exportOptions;
+            newSettings.m_protectExistingPackage = m_protectExistingPackage;
             newSettings.m_folderPath = m_folderPath;
             
             return newSettings;

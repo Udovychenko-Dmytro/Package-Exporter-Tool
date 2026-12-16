@@ -10,6 +10,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+#if UNITY_EDITOR_OSX || UNITY_EDITOR_LINUX
+using System.Runtime.InteropServices;
+#endif
 using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -52,7 +55,7 @@ namespace DmytroUdovychenko.PackageExporterTool
         }
 
         /// <summary>
-        /// Exports every configuration found in the project. Intended for CI:
+        /// Exports all configurations, or just those named by -exportConfigs. Intended for CI:
         /// Unity -batchmode -projectPath &lt;path&gt; -executeMethod DmytroUdovychenko.PackageExporterTool.PackageExporter.ExportAllFromCommandLine
         /// In batch mode the editor exits with code 0 on success and 1 if any export failed.
         /// </summary>
@@ -77,12 +80,95 @@ namespace DmytroUdovychenko.PackageExporterTool
                 AssetDatabase.GetAssetPath(right),
                 StringComparison.Ordinal));
 
-            int failedCount = ExportAll(settingsList);
+            int failedCount;
+            if (TrySelectConfigurations(settingsList, Environment.GetCommandLineArgs(), out string error))
+            {
+                failedCount = ExportAll(settingsList);
+            }
+            else
+            {
+                Debug.LogError($"PackageExporter: {error}");
+                failedCount = 1;
+            }
 
             if (Application.isBatchMode)
             {
                 EditorApplication.Exit(failedCount == 0 ? 0 : 1);
             }
+        }
+
+        // Validate the entire selection before exporting. A bad filter must never export all.
+        internal static bool TrySelectConfigurations(
+            List<PackageExportSettings> settingsList, string[] args, out string error)
+        {
+            error = string.Empty;
+            string selection = null;
+            for (int i = 0; i < args.Length; i++)
+            {
+                string argument = args[i];
+                if (!argument.StartsWith("-", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                string option = argument.TrimStart('-');
+                int equals = option.IndexOf('=');
+                string key = equals < 0 ? option : option.Substring(0, equals);
+                if (!string.Equals(key, "exportConfigs", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (selection != null)
+                {
+                    error = "Specify -exportConfigs only once, with a comma-separated list of configuration names.";
+                    return false;
+                }
+
+                if (equals >= 0)
+                {
+                    selection = option.Substring(equals + 1);
+                }
+                else if (i + 1 < args.Length && !args[i + 1].StartsWith("-", StringComparison.Ordinal))
+                {
+                    selection = args[++i];
+                }
+                else
+                {
+                    error = "Missing configuration names after -exportConfigs.";
+                    return false;
+                }
+            }
+
+            if (selection == null)
+            {
+                return true;
+            }
+
+            ILookup<string, PackageExportSettings> byName =
+                settingsList.ToLookup(settings => settings.name, StringComparer.Ordinal);
+            HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string item in selection.Split(','))
+            {
+                string name = item.Trim();
+                if (name.Length == 0 || !names.Add(name))
+                {
+                    error = $"Empty or repeated configuration name '{name}' in -exportConfigs.";
+                    return false;
+                }
+
+                int matches = byName[name].Count();
+                if (matches != 1)
+                {
+                    error = matches == 0
+                        ? $"Configuration '{name}' was not found. Check the spelling and case."
+                        : $"Multiple configurations are named '{name}'. Give each a unique name.";
+                    return false;
+                }
+            }
+
+            settingsList.RemoveAll(settings => !names.Contains(settings.name));
+            return true;
         }
 
         internal static int ExportAll(IReadOnlyList<PackageExportSettings> settingsList)
@@ -202,6 +288,21 @@ namespace DmytroUdovychenko.PackageExporterTool
                 return false;
             }
 
+            bool protectExisting = settings.ProtectExistingPackage;
+            bool mustBeSynchronous = forceNonInteractive || Application.isBatchMode;
+            ExportPackageOptions exportOptions = settings.ExportOptions;
+            if (protectExisting && File.Exists(exportPath))
+            {
+                Debug.LogError($"PackageExporter: Export of '{configName}' aborted. Protected package already exists at '{exportPath}'.");
+                return false;
+            }
+
+            if (protectExisting && !mustBeSynchronous && (exportOptions & ExportPackageOptions.Interactive) != 0)
+            {
+                Debug.LogError($"PackageExporter: Disable Interactive to protect existing packages for '{configName}'.");
+                return false;
+            }
+
             List<string> assetPaths = new List<string>();
             HashSet<string> uniqueAssetPaths = new HashSet<string>(StringComparer.Ordinal);
             List<string> problems = new List<string>();
@@ -274,9 +375,6 @@ namespace DmytroUdovychenko.PackageExporterTool
                 }
             }
 
-            ExportPackageOptions exportOptions = settings.ExportOptions;
-            bool mustBeSynchronous = forceNonInteractive || Application.isBatchMode;
-
             if (mustBeSynchronous &&
                 (exportOptions & ExportPackageOptions.Interactive) != 0)
             {
@@ -293,7 +391,7 @@ namespace DmytroUdovychenko.PackageExporterTool
             {
                 temporaryExportPath = Path.Combine(
                     exportDirectory,
-                    $".{Path.GetFileNameWithoutExtension(exportPath)}.{Guid.NewGuid():N}.tmp.unitypackage");
+                    $".{Guid.NewGuid():N}.tmp.unitypackage");
                 exportTargetPath = temporaryExportPath;
             }
 
@@ -324,7 +422,7 @@ namespace DmytroUdovychenko.PackageExporterTool
                     return false;
                 }
 
-                ReplaceOutputFile(temporaryExportPath, exportPath);
+                CommitOutputFile(temporaryExportPath, exportPath, protectExisting);
                 Debug.Log($"PackageExporter: Package export completed in: {exportPath}");
 
                 // Open folder with exported file
@@ -362,9 +460,26 @@ namespace DmytroUdovychenko.PackageExporterTool
             }
         }
 
-        private static void ReplaceOutputFile(string temporaryPath, string destinationPath)
+        internal static void CommitOutputFile(string temporaryPath, string destinationPath, bool protectExisting)
         {
-            if (File.Exists(destinationPath))
+#if UNITY_EDITOR_OSX || UNITY_EDITOR_LINUX
+            // Mono's Unix File.Move can check and rename in separate steps. link(2)
+            // publishes the completed file only if the name is still available.
+            // The exporter's finally block removes the temporary name in both cases.
+            if (protectExisting)
+            {
+                if (LinkFile(temporaryPath, destinationPath) != 0)
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    throw new IOException(
+                        $"Cannot create protected package '{destinationPath}' (errno {error}). " +
+                        "Check that the name is free and the destination supports hard links.");
+                }
+
+                return;
+            }
+#endif
+            if (!protectExisting && File.Exists(destinationPath))
             {
                 File.Replace(temporaryPath, destinationPath, null);
             }
@@ -373,6 +488,11 @@ namespace DmytroUdovychenko.PackageExporterTool
                 File.Move(temporaryPath, destinationPath);
             }
         }
+
+#if UNITY_EDITOR_OSX || UNITY_EDITOR_LINUX
+        [DllImport("libc", EntryPoint = "link", SetLastError = true)]
+        private static extern int LinkFile(string source, string destination);
+#endif
 
         internal static bool IsExportableAssetPath(string assetPath)
         {

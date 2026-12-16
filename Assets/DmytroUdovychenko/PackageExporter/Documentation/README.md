@@ -7,22 +7,29 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Unity-2022.3%2B-black?logo=unity" alt="Unity Version" />
-  <img src="https://img.shields.io/badge/Version-1.1.0-blue" alt="Package Version" />
+  <img src="https://img.shields.io/badge/Version-1.2.0-blue" alt="Version 1.2.0" />
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License" />
   <img src="https://img.shields.io/badge/Platform-Editor%20Only-blue" alt="Platform" />
 </p>
 
 ---
 
-## Why Package Exporter?
+[Illustrated PDF guide](Package%20Exporter.pdf) · [Quick start](#quick-start) · [Command-line export](#command-line-export-ci) · [Troubleshooting](#troubleshooting)
 
-Tired of manually selecting assets every time you export a Unity package? **Package Exporter** transforms the tedious package export process into a simple one-click operation. Save your export configurations as reusable presets and never lose time re-selecting assets again.
+## What's new since 1.1.0
 
-**Perfect for:**
-- 🔌 **Plugin Developers** - Export updates quickly with consistent configuration
-- 🎨 **Asset Creators** - Streamline Asset Store submissions with preset workflows
-- 👥 **Development Teams** - Share export configurations across the team via version control
-- ⚡ **Power Users** - Manage multiple export presets for different package variants
+This guide covers 1.2.0. The published 1.1.0 package does not include these changes.
+
+| If you want to... | Use this feature |
+|---|---|
+| Check the contents before export | Open **Preview Export Details**. Each asset or dependency takes one row. Hover to see its full path or click to locate it in the Project window. |
+| Export only two presets in CI | Pass `-exportConfigs "Core,Level Tools"`. The exporter checks every requested name before writing any packages. |
+| Keep the archive you sent to a tester | Enable **Protect Existing Package** on that preset. A repeat export fails if the file already exists. |
+| Recover an asset that disappeared | Open the row with the warning icon. Adding other assets now preserves missing references and their positions. |
+| Export immediately after typing a new file name | Click **Export Package** without pressing Enter. The exporter uses the current name, including internal spaces. |
+| Share a preset across machines | Use a folder inside the project. A foreign drive path or a saved folder with surrounding whitespace is rejected before export. |
+
+> **Before changing your CI command**, update Package Exporter in the project. Version 1.1.0 ignores `-exportConfigs` and can export every preset.
 
 ---
 
@@ -39,38 +46,40 @@ Stop manually selecting assets for every export. Create reusable export presets 
 ### 🎯 Intuitive Dual-Mode Interface
 
 **List View Mode:**
-- See all your export configurations at a glance
+- See presets stored under the plugin’s `Configs/` folder
 - One-click export directly from the list
-- Quick access to Edit, Export, Duplicate, and Delete actions
+- Open, export, duplicate or delete a preset from its row
 
 **Edit Mode:**
 - Detailed configuration editor with preview capabilities
 - Drag-and-drop asset management with duplicate detection
-- Real-time package size calculation
+- Estimated source size in the preview
 
 ### 🚀 Export Features
 
 - **One-Click Export** - Export packages instantly from any configuration
 - **Export All** - Export every configuration in a validated batch
 - **CI-Friendly** - Headless batch export via the Unity command line
-- **Preview Before Export** - Review included assets, dependencies, individual sizes, and total package size
+- **Preview Before Export** - Review selected assets, dependencies and estimated source size
 - **Drag-and-Drop Support** - Add assets naturally with automatic duplicate prevention
 - **Full Export Control** - Configure all Unity ExportPackageOptions (Recurse, IncludeDependencies, etc.)
 - **Custom File Naming** - Set unique names and paths for each export configuration
 - **Portable Paths** - Project-local destinations are stored relative to the project root
-- **Safe Output** - Conflicting destinations are rejected and completed packages replace existing files atomically
+- **Safe Output** - Batch exports skip conflicting destinations. Non-interactive exports check the temporary package before replacing a file
 
 ---
 
 ## 📸 Screenshots
 
-The plugin features an intuitive interface with two modes:
+The example uses three presets. **Core** and **Level Tools** are ready. The warning on **Samples** marks an empty asset list. Hover over the preset name for details. Click the name to locate its asset or **Open** to edit it.
 
 ![List view with Export All](Screenshot_1.png)
 
-![Configuration editor](Screenshot_2.png)
+![Level Tools preset with Protect Existing Package enabled](Screenshot_2.png)
 
-![Dependency-aware export preview](Screenshot_3.png)
+The three entries in **Level Tools** represent four files. **Presets** contains two JSON files. **Starter.json** and **Guide.txt** are selected individually. With **Recurse** enabled, the estimated source size is 153 bytes.
+
+![Compact preview with three entries, their locations and source sizes](Screenshot_3.png)
 
 ---
 
@@ -78,65 +87,34 @@ The plugin features an intuitive interface with two modes:
 
 | Requirement | Version |
 |-------------|---------|
-| **Unity** | 2022.3 or newer (release built and validated with 2022.3.62f3) |
+| **Unity** | 2022.3 LTS or newer. Tested on macOS with 2022.3.62f3, 6000.0.58f2 and 6000.3.25f1 |
 | **Platform** | Editor-only (Windows, macOS, Linux) |
-| **Dependencies** | None - uses Unity's built-in APIs |
+| **Dependencies** | No extra Unity packages. Protected exports on macOS and Linux require hard links |
 
 ---
 
-## 📦 Installation
+## Installation
 
-### Unity Asset Store
-1. Import the package from the Unity Asset Store
-2. The plugin will be available under `Tools > DmytroUdovychenko > Package Exporter`
+Import the `.unitypackage` into your Unity project, or copy `Assets/DmytroUdovychenko/PackageExporter` with its `.meta` files from the source tree. When updating an existing installation, keep your custom presets and their `.meta` files. Wait for Unity to finish compiling.
 
-### Manual Installation
-1. Download the latest release
-2. Copy `Assets/DmytroUdovychenko/PackageExporter` to your Unity project
-3. Unity will automatically compile the assembly definitions
+## Quick start
 
----
+1. Open **Tools > DmytroUdovychenko > Package Exporter**.
+2. Click **Create New Configuration**, then **Open** on the new row. Enter `Level Tools` in **Config Name** and press Enter. This renames the preset asset.
+3. Drag files or folders from the Project window into **Drag & Drop Assets Here**. Only items under `Assets/` can be selected directly. Enable **Recurse** to include folder contents.
+4. Set **Export File Name** to `LevelKit-Tools`. Check **Export Path**. By default the result is `Exports/LevelKit-Tools.unitypackage` under the project root. Use **Choose Folder…** to change folders.
+5. To keep an existing archive, enable **Protect Existing Package** and turn off **Interactive**.
+6. Click **Preview Export Details**. Click a row to locate the asset in the Project window. Hover for the full path, even when **Location** is hidden in a narrow window. Click **Refresh** after changing the selection. Click **Export Package** when ready.
 
-## 🚀 Quick Start Guide
+For another export, click **Back** and use **Export** on the row. **Export All** processes every listed preset. An invalid row can cause a batch failure even when other packages export successfully. **Duplicate** copies the asset list, options, destination folder and protection setting, then gives the copy a new output name. **Delete** asks for confirmation before removing the preset.
 
-### 1. Open the Plugin
-Navigate to: **`Tools > DmytroUdovychenko > Package Exporter`**
+### Keep an existing archive
 
-### 2. Create Your First Export Configuration
-1. Click **`Create New Configuration`** in the list view
-2. Click **`Open`** to enter edit mode
-3. Set your package name in the **`Config Name`** field
+Protection is off by default for new presets and for presets saved by older versions. A non-interactive export writes a temporary package and checks that it is non-empty before replacing the old file.
 
-### 3. Add Assets to Export
-Choose one of these methods:
-- **Drag-and-drop** assets or folders into the designated drop zone
-- Use the **`Assets To Export`** list field to manually add assets
-- The plugin automatically prevents duplicates
-
-### 4. Configure Export Settings
-- Click **`Choose Package Export Path`** to select the destination folder
-- Set a custom **`Export File Name`** (or use the default config name). New configurations export to the project-root `Exports` folder.
-- Configure **`Export Options`**:
-  - ✅ **Recurse** - Include subdirectories in folders
-  - ✅ **IncludeDependencies** - Automatically include asset dependencies
-  - ✅ **IncludeLibraryAssets** - Include assets from Library folder
-  - ✅ **Interactive** - Show Unity's export dialog for a single export; Export All and CI disable this asynchronous option automatically
-
-### 5. Preview and Export
-**Option 1 - Quick Export:**
-- Return to list view
-- Click **`Export`** button next to your configuration
-
-**Option 2 - Preview First:**
-1. In edit mode, click **`Preview Export Details`**
-2. Review the complete asset list with individual and total sizes
-3. Click **`Export Package`** to proceed
-
-### 6. Managing Configurations
-- **Open** - Edit configuration in detail mode
-- **Export** - Immediately export without opening
-- **Duplicate** - Create a copy with `_duplicate` suffix (perfect for variants)
-- **Delete** - Remove configuration (with confirmation dialog)
+- With protection enabled, an existing destination causes an error. To keep both files, choose a different name or folder and retry.
+- If two protected runs try to create the same file, only the first can succeed. On macOS and Linux, choose a destination that supports hard links. Otherwise the protected export fails without replacing the file.
+- For a single protected export, disable **Interactive**. **Export All** and command-line runs disable it automatically for that run.
 
 ---
 
@@ -145,6 +123,7 @@ Choose one of these methods:
 ```
 Assets/DmytroUdovychenko/PackageExporter/
 ├── LICENSE.md
+├── Documentation/                            # PDF guide, README and screenshots
 ├── Scripts/
 │   └── Editor/
 │       ├── DmytroUdovychenko.PackageExporter.Editor.asmdef
@@ -177,21 +156,35 @@ The preview sums unique source files under `Assets` and labels the result as an 
 
 ### Command-Line Export (CI)
 
-All configurations in the project can be exported headlessly:
+**Upgrade first.** Version 1.1.0 ignores `-exportConfigs`. Save your presets and run the following examples with the updated exporter. Replace `Unity` with the path to your Editor executable.
+
+Without a filter, the CLI searches the entire project, including presets outside the window's `Configs/` folder.
 
 ```bash
-Unity -batchmode -projectPath <project path> \
+Unity -batchmode -projectPath "/path/to/My Project" \
   -executeMethod DmytroUdovychenko.PackageExporterTool.PackageExporter.ExportAllFromCommandLine
 ```
 
-The editor exits with code `0` only when every configuration produces a fresh, non-empty package. Missing configurations, invalid assets, invalid paths, and duplicate output destinations return code `1`. The `Interactive` option is ignored in this mode so CI cannot wait on a dialog.
+To export only **Core** and **Level Tools**, pass their **Config Name** values without the `.asset` extension. In the example, `Level Tools` writes `LevelKit-Tools.unitypackage`. The empty **Samples** preset is left out.
+
+```bash
+Unity -batchmode -projectPath "/path/to/My Project" \
+  -executeMethod DmytroUdovychenko.PackageExporterTool.PackageExporter.ExportAllFromCommandLine \
+  -exportConfigs "Core,Level Tools"
+```
+
+- Pass `-exportConfigs` once. Quote the comma-separated list, match case and avoid commas in preset names.
+- Empty, repeated, unknown or ambiguous names stop the entire run before writing. If two presets share a name, rename one even if only one is visible in the window.
+- Selected presets run in asset path order. When two or more target the same file, all presets in that conflict are skipped. Other independent exports continue, even if an individual preset fails.
+
+The Unity Editor exits with **0** when every selected preset produces a fresh, non-empty package. It exits with **1** if there are no presets, the selection is invalid or any export fails. Check the Unity log before retrying a protected batch. Some archives may already have been created.
 
 ### Customizing the Interface
 
 You can modify visual settings in `PackageExporterConfig.cs`:
 
 - **Button Colors** - Customize Open, Export, Duplicate, Delete, and Preview button colors
-- **Drag-Drop Zone Colors** - Modify Normal, Hover, and Success state colors
+- **Drag-Drop Zone Colors** - Modify normal and hover colors
 - **Button Sizes** - Adjust button dimensions to fit your workflow
 - **Paths** - Change default configuration save location
 
@@ -216,17 +209,16 @@ You can modify visual settings in `PackageExporterConfig.cs`:
 
 ---
 
-## 🔍 Troubleshooting
+## Troubleshooting
 
-### Configuration Not Appearing in List
-- **Check Location** - Configurations must be in `Assets/DmytroUdovychenko/PackageExporter/Configs/`
-- **Refresh Window** - Click the window or close and reopen to refresh
-- **Reimport Asset** - Right-click the configuration and select "Reimport"
-
-### Export Path Issues
-- **Folder Creation** - The plugin automatically creates missing folders
-- **Invalid Characters** - File names are checked against Windows, macOS, and Linux restrictions
-- **Long Paths** - Windows has a 260-character path limit
+| Symptom | What to check |
+|---|---|
+| Warning beside a preset | Hover over the row for the reason. For **Check setup**, verify the output path and options. For **Empty** or **Missing**, open **Assets To Export**. Add assets if the list is empty. Restore a missing file and its original `.meta` file or assign a replacement. **Remove Missing References** removes all missing and empty entries. |
+| Preset missing from the window | Store it under `Assets/DmytroUdovychenko/PackageExporter/Configs/`. The list refreshes when project assets change. Click **Back** if you are editing a preset. |
+| Unexpected file name | **Config Name** identifies the preset. Check **Export File Name** and **Export Path** separately. The exporter adds `.unitypackage`. |
+| Invalid file name | Avoid path separators, leading or trailing spaces, trailing periods and reserved device names such as `CON` and `NUL`. |
+| Folder rejected after moving a project | Choose a folder again on this machine. A Windows drive path on macOS or Linux, a drive-relative path such as `D:Builds`, or a saved path with surrounding spaces can stop the export. |
+| Existing package is protected | Use a new output name or folder. Turn protection off only if you intend to replace the old file. |
 
 ---
 
@@ -270,6 +262,10 @@ Your feedback drives development and helps other developers discover this tool!
 ---
 
 ## 📝 Changelog
+
+### Version 1.2.0
+- Select presets with `-exportConfigs` and protect existing packages.
+- Inspect unique files in a compact preview and spot preset problems before export.
 
 ### Version 1.1.0 (2026-07-24)
 - Added Export All and headless CI export with meaningful exit codes

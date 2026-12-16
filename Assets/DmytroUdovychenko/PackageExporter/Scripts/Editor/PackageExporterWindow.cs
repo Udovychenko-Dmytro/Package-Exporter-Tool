@@ -22,18 +22,14 @@ namespace DmytroUdovychenko.PackageExporterTool
         private Vector2 m_listScrollPosition;
         private Vector2 m_editScrollPosition;
 
-        private GUIStyle m_openButtonStyle;
-        private GUIStyle m_exportButtonStyle;
-        private GUIStyle m_duplicateButtonStyle;
-        private GUIStyle m_deleteButtonStyle;
-        private Editor   m_cachedEditor;
-        
+        private Editor m_cachedEditor;
+
         private readonly List<PackageExportSettings> m_packageExportSettingsList = new List<PackageExportSettings>();
 
         [MenuItem(PackageExporterConfig.ButtonPath)]
         public static void ShowWindow()
         {
-            GetWindow<PackageExporterWindow>("Package Exporter");
+            GetWindow<PackageExporterWindow>("Package Exporter").minSize = new Vector2(310, 120);
         }
 
         private void OnEnable()
@@ -46,6 +42,15 @@ namespace DmytroUdovychenko.PackageExporterTool
             DestroyEditorCache();
         }
 
+        private void OnProjectChange()
+        {
+            if (m_currentMode == WindowMode.ListViewMode)
+            {
+                LoadConfigurations();
+                Repaint();
+            }
+        }
+
         private void DestroyEditorCache()
         {
             if (m_cachedEditor != null)
@@ -55,28 +60,8 @@ namespace DmytroUdovychenko.PackageExporterTool
             }
         }
 
-        private void CreateButtonStyles()
-        {
-            m_duplicateButtonStyle = CreateBoldButtonStyle();
-            m_exportButtonStyle = CreateBoldButtonStyle();
-            m_deleteButtonStyle = CreateBoldButtonStyle();
-            m_openButtonStyle = CreateBoldButtonStyle();
-        }
-        
-        private GUIStyle CreateBoldButtonStyle()
-        {
-            GUIStyle style = new GUIStyle(GUI.skin.button);
-            style.fontStyle = FontStyle.Bold;
-            return style;
-        }
-
         private void OnGUI()
         {
-            if (m_openButtonStyle == null)
-            {
-                CreateButtonStyles();
-            }
-
             switch (m_currentMode)
             {
                 case WindowMode.ListViewMode:
@@ -90,130 +75,149 @@ namespace DmytroUdovychenko.PackageExporterTool
 
         private void DrawListViewMode()
         {
-            EditorGUILayout.LabelField("Package Export Configurations", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField($"Configurations ({m_packageExportSettingsList.Count})", EditorStyles.boldLabel);
 
-            List<PackageExportSettings> settingsToDelete = new List<PackageExportSettings>();
+            PackageExportSettings settingsToDelete = null;
             PackageExportSettings settingsToDuplicate = null;
-            Color originalBackgroundColor = GUI.backgroundColor;
-
+            bool compact = position.width < 470;
             m_listScrollPosition = EditorGUILayout.BeginScrollView(m_listScrollPosition);
+            if (m_packageExportSettingsList.Count == 0)
+            {
+                EditorGUILayout.HelpBox("Create a configuration to save your assets and export options.", MessageType.Info);
+            }
 
             foreach (PackageExportSettings settings in m_packageExportSettingsList)
             {
+                if (settings == null) continue;
+
+                string issue = PackageExportGUI.GetExportIssue(settings);
                 EditorGUILayout.BeginHorizontal();
+                DrawPresetName(settings, issue);
+                if (compact)
+                {
+                    EditorGUILayout.EndHorizontal();
+                    EditorGUILayout.BeginHorizontal();
+                }
 
-                EditorGUILayout.ObjectField(settings, typeof(PackageExportSettings), false);
-
-                GUI.backgroundColor = PackageExporterConfig.OpenButtonColor;
-                if (GUILayout.Button("Open", m_openButtonStyle, GUILayout.Width(PackageExporterConfig.MenuButtonSize)))
+                if (PackageExportGUI.Button("Open", PackageExporterConfig.OpenButtonColor, GUILayout.Width(56)))
                 {
                     m_packageExportSettings = settings;
+                    m_editScrollPosition = Vector2.zero;
                     m_currentMode = WindowMode.EditMode;
                 }
-                GUI.backgroundColor = originalBackgroundColor;
-
-                GUI.backgroundColor = PackageExporterConfig.ExportButtonColor;
-                if (GUILayout.Button("Export", m_exportButtonStyle, GUILayout.Width(PackageExporterConfig.MenuButtonSize)))
+                using (new EditorGUI.DisabledScope(issue != null))
                 {
-                    PackageExporter.ExportPackageDelayed(settings);
-                }
-                GUI.backgroundColor = originalBackgroundColor;
-
-                GUI.backgroundColor = PackageExporterConfig.DuplicateButtonColor;
-                if (GUILayout.Button("Duplicate", m_duplicateButtonStyle, GUILayout.Width(PackageExporterConfig.MenuButtonSize)))
-                {
-                    // Defer the mutation until after foreach has finished.
-                    settingsToDuplicate = settings;
-                }
-                GUI.backgroundColor = originalBackgroundColor;
-
-                GUI.backgroundColor = PackageExporterConfig.DeleteButtonColor;
-                if (GUILayout.Button("Delete", m_deleteButtonStyle, GUILayout.Width(PackageExporterConfig.MenuButtonSize)))
-                {
-                    string settingsName = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(settings));
-                    if (EditorUtility.DisplayDialog("Delete Configuration",
-                        $"Are you sure you want to delete '{settingsName}'?\n\nThis action cannot be undone.",
-                        "Delete", "Cancel"))
+                    if (PackageExportGUI.Button("Export", PackageExporterConfig.ExportButtonColor, GUILayout.Width(62)))
                     {
-                        settingsToDelete.Add(settings);
+                        PackageExporter.ExportPackageDelayed(settings);
                     }
                 }
-                GUI.backgroundColor = originalBackgroundColor;
-
+                if (PackageExportGUI.Button("Duplicate", PackageExporterConfig.DuplicateButtonColor,
+                    GUILayout.Width(PackageExporterConfig.MenuButtonSize)))
+                {
+                    settingsToDuplicate = settings;
+                }
+                if (PackageExportGUI.Button("Delete", PackageExporterConfig.DeleteButtonColor, GUILayout.Width(58)) &&
+                    EditorUtility.DisplayDialog("Delete Configuration",
+                        $"Delete '{settings.name}'? This removes the preset, but keeps its assets and exported packages.",
+                        "Delete", "Cancel"))
+                {
+                    settingsToDelete = settings;
+                }
                 EditorGUILayout.EndHorizontal();
+                if (compact) GUILayout.Space(4);
             }
 
             EditorGUILayout.EndScrollView();
-
-            if (settingsToDuplicate != null)
+            using (new EditorGUILayout.HorizontalScope())
             {
-                DuplicateConfiguration(settingsToDuplicate);
-            }
-
-            if (settingsToDelete.Count > 0)
-            {
-                foreach (PackageExportSettings settings in settingsToDelete)
+                if (GUILayout.Button("Create New Configuration", GUILayout.Height(23)))
                 {
-                    AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(settings));
+                    CreateNewConfiguration();
                 }
-
-                // Reload configurations to refresh the list after deletion
-                LoadConfigurations();
-            }
-
-            if (m_packageExportSettingsList.Count > 0)
-            {
-                GUI.backgroundColor = PackageExporterConfig.ExportButtonColor;
-                if (GUILayout.Button("Export All", m_exportButtonStyle))
+                if (m_packageExportSettingsList.Count > 0 &&
+                    PackageExportGUI.Button("Export All", PackageExporterConfig.ExportButtonColor, GUILayout.Height(23)))
                 {
                     PackageExporter.ExportAllDelayed(m_packageExportSettingsList);
                 }
-                GUI.backgroundColor = originalBackgroundColor;
             }
 
-            if (GUILayout.Button("Create New Configuration"))
+            if (settingsToDuplicate != null) DuplicateConfiguration(settingsToDuplicate);
+            if (settingsToDelete != null)
             {
-                CreateNewConfiguration();
+                AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(settingsToDelete));
+                LoadConfigurations();
+            }
+        }
+
+        private static void DrawPresetName(PackageExportSettings settings, string issue)
+        {
+            Rect row = EditorGUILayout.GetControlRect(false, EditorGUIUtility.singleLineHeight, GUILayout.MinWidth(0));
+            Texture icon = issue == null
+                ? AssetDatabase.GetCachedIcon(AssetDatabase.GetAssetPath(settings))
+                : EditorGUIUtility.IconContent("console.warnicon.sml").image;
+            if (Event.current.type == EventType.Repaint && icon != null)
+            {
+                GUI.DrawTexture(new Rect(row.x + 2, row.center.y - 8, 16, 16), icon, ScaleMode.ScaleToFit);
+            }
+
+            Rect name = row;
+            name.xMin += 22;
+            if (row.width >= 165)
+            {
+                name.xMax -= 70;
+                int count = settings.AssetsToExport?.Length ?? 0;
+                string status = issue == null ? $"{count} {(count == 1 ? "item" : "items")}" :
+                    count == 0 ? "Empty" : settings.HasMissingAssets ? "Missing" : "Check setup";
+                GUI.Label(new Rect(name.xMax, row.y, 70, row.height), status, EditorStyles.miniLabel);
+            }
+            GUI.Label(name, PackageExportGUI.Fit(settings.name, EditorStyles.label, name.width), EditorStyles.label);
+            EditorGUIUtility.AddCursorRect(row, MouseCursor.Link);
+            string path = AssetDatabase.GetAssetPath(settings);
+            if (GUI.Button(row, new GUIContent("", issue == null ? path : $"{issue}\n{path}"), GUIStyle.none))
+            {
+                EditorGUIUtility.PingObject(settings);
             }
         }
 
         private void DrawEditMode()
         {
-            if (GUILayout.Button("Back"))
+            using (new EditorGUILayout.HorizontalScope())
             {
-                m_currentMode = WindowMode.ListViewMode;
-                DestroyEditorCache();
-                LoadConfigurations();
+                if (GUILayout.Button("Back", GUILayout.Width(62)))
+                {
+                    m_currentMode = WindowMode.ListViewMode;
+                    DestroyEditorCache();
+                    LoadConfigurations();
+                    return;
+                }
+
+                if (m_packageExportSettings == null)
+                {
+                    DestroyEditorCache();
+                    EditorGUILayout.LabelField("No configuration selected.");
+                    return;
+                }
+
+                GUILayout.Label("Config Name", GUILayout.Width(82));
+                string assetName = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(m_packageExportSettings));
+                string newAssetName = EditorGUILayout.DelayedTextField(assetName, GUILayout.MinWidth(0));
+                if (newAssetName != assetName && !string.IsNullOrWhiteSpace(newAssetName))
+                {
+                    string assetPath = AssetDatabase.GetAssetPath(m_packageExportSettings);
+                    string renameError = AssetDatabase.RenameAsset(assetPath, newAssetName);
+                    if (string.IsNullOrEmpty(renameError))
+                    {
+                        AssetDatabase.SaveAssets();
+                    }
+                    else
+                    {
+                        Debug.LogError($"PackageExporter: Failed to rename configuration: {renameError}");
+                    }
+                }
             }
 
             EditorGUILayout.Space(5);
-
-            if (m_packageExportSettings == null)
-            {
-                EditorGUILayout.LabelField("No configuration selected.");
-                return;
-            }
-
-            string assetName = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(m_packageExportSettings));
-            // Delayed field: rename once on Enter/focus loss instead of on every keystroke
-            string newAssetName = EditorGUILayout.DelayedTextField("Config Name:", assetName);
-            if (newAssetName != assetName && !string.IsNullOrWhiteSpace(newAssetName))
-            {
-                string assetPath = AssetDatabase.GetAssetPath(m_packageExportSettings);
-                string renameError = AssetDatabase.RenameAsset(assetPath, newAssetName);
-
-                if (string.IsNullOrEmpty(renameError))
-                {
-                    AssetDatabase.SaveAssets();
-                }
-                else
-                {
-                    Debug.LogError($"PackageExporter: Failed to rename configuration: {renameError}");
-                }
-            }
-
-            EditorGUILayout.Space(5);
-
             m_editScrollPosition = EditorGUILayout.BeginScrollView(m_editScrollPosition);
 
             EditorGUI.BeginChangeCheck();

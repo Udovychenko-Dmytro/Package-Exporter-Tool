@@ -19,7 +19,14 @@ namespace DmytroUdovychenko.PackageExporterTool
         [SerializeField] private PackageExportSettings m_settings;
 
         private Vector2 m_scrollPosition;
-        private long m_totalSize = 0;
+        private long m_totalSize;
+        private int m_sourceFileCount;
+        private GUIStyle m_sizeStyle;
+        private GUIStyle m_locationStyle;
+        private GUIStyle m_captionStyle;
+
+        internal const float RowHeight = 22f;
+        internal const float IconSize = 16f;
         private bool m_hasFoldersWithoutRecurse = false;
         private bool m_includesLibraryAssets = false;
         private bool m_hasExternalDependencies = false;
@@ -37,16 +44,29 @@ namespace DmytroUdovychenko.PackageExporterTool
 
         public static void ShowWindow(PackageExportSettings settings)
         {
+            bool alreadyOpen = HasOpenInstances<PackageExportPreviewWindow>();
             PackageExportPreviewWindow window = GetWindow<PackageExportPreviewWindow>("Export Preview");
             window.m_settings = settings;
             window.CalculateAssetInfo();
-            window.minSize = new Vector2(500, 400);
+            window.m_scrollPosition = Vector2.zero;
+            window.minSize = new Vector2(330, 140);
+            if (!alreadyOpen && !window.docked)
+            {
+                int rows = window.m_assetInfoList.Count + window.m_dependencyInfoList.Count;
+                if (window.m_dependencyInfoList.Count > 0) rows++;
+                if (window.m_hasExternalDependencies || window.m_hasFoldersWithoutRecurse ||
+                    window.m_includesLibraryAssets || window.m_missingAssetCount + window.m_unsupportedAssetCount > 0) rows += 2;
+                Rect bounds = window.position;
+                bounds.size = new Vector2(560, 120 + (RowHeight + EditorGUIUtility.standardVerticalSpacing) * Mathf.Clamp(rows, 1, 14));
+                window.position = bounds;
+            }
             window.Show();
         }
 
         private void OnEnable()
         {
             // The settings reference survives a domain reload, the computed lists do not
+            wantsMouseMove = true;
             if (m_settings != null)
             {
                 CalculateAssetInfo();
@@ -57,6 +77,7 @@ namespace DmytroUdovychenko.PackageExporterTool
         {
             m_assetInfoList.Clear();
             m_dependencyInfoList.Clear();
+            m_sourceFileCount = 0;
             m_totalSize = 0;
             m_hasFoldersWithoutRecurse = false;
             m_includesLibraryAssets = false;
@@ -133,6 +154,7 @@ namespace DmytroUdovychenko.PackageExporterTool
 
             // Sum the unique exported files rather than the configured rows. This keeps
             // overlapping folders and explicitly listed child assets from being counted twice.
+            m_sourceFileCount = coveredFiles.Count;
             m_totalSize = GetAssetsSize(coveredFiles);
 
             if (includeDependencies && coveredFiles.Count > 0)
@@ -222,7 +244,7 @@ namespace DmytroUdovychenko.PackageExporterTool
 
         private string FormatSize(long bytes)
         {
-            string[] sizes = { "B", "KB", "MB", "GB" };
+            string[] sizes = { "B", "KB", "MB", "GB", "TB" };
             double size = bytes;
             int order = 0;
 
@@ -243,46 +265,51 @@ namespace DmytroUdovychenko.PackageExporterTool
                 return;
             }
 
-            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
-
-            EditorGUILayout.LabelField("Export Preview Details", EditorStyles.boldLabel);
-            EditorGUILayout.Space(5);
-
-            // Export path
-            EditorGUILayout.LabelField("Export Path:", EditorStyles.miniBoldLabel);
-            EditorGUILayout.SelectableLabel(m_settings.FullPath, EditorStyles.textField, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-
-            EditorGUILayout.Space(3);
-
-            // Export options
-            EditorGUILayout.LabelField("Export Options:", EditorStyles.miniBoldLabel);
-            EditorGUILayout.LabelField(m_settings.ExportOptions.ToString(), EditorStyles.wordWrappedLabel);
-
-            EditorGUILayout.Space(3);
-
-            // Total size and count
-            EditorGUILayout.BeginHorizontal();
-            string totalAssetsLabel = $"Total Assets: {m_assetInfoList.Count}";
-            if (m_dependencyInfoList.Count > 0)
+            if (Event.current.type == EventType.MouseMove) Repaint();
+            m_sizeStyle ??= new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleRight };
+            m_captionStyle ??= new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleLeft };
+            m_locationStyle ??= new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleLeft };
+            string issue = PackageExportGUI.GetExportIssue(m_settings);
+            m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                totalAssetsLabel += $" (+{m_dependencyInfoList.Count} dependencies)";
-            }
-            EditorGUILayout.LabelField(totalAssetsLabel, EditorStyles.miniBoldLabel);
-            EditorGUILayout.LabelField($"Estimated Size: {FormatSize(m_totalSize)}", EditorStyles.miniBoldLabel);
-            EditorGUILayout.EndHorizontal();
+                int files = m_sourceFileCount + m_dependencyInfoList.Count;
+                var summary = new GUIContent($"{files} {(files == 1 ? "file" : "files")}  ·  Estimated Size: {FormatSize(m_totalSize)}",
+                    "Unique source files, including dependencies. Archive size may differ.");
+                Rect header = EditorGUILayout.GetControlRect();
+                float width = m_sizeStyle.CalcSize(summary).x + 4;
+                Rect name = header;
+                name.xMax = Mathf.Max(header.x, header.xMax - width - 4);
+                GUI.Label(name, new GUIContent(PackageExportGUI.Fit(m_settings.name, EditorStyles.boldLabel, name.width),
+                    m_settings.name), EditorStyles.boldLabel);
+                GUI.Label(header, summary, m_sizeStyle);
 
-            EditorGUILayout.EndVertical();
+                Rect path = EditorGUILayout.GetControlRect();
+                GUI.Label(new Rect(path.x, path.y, 80, path.height), "Export Path", m_captionStyle);
+                path.xMin += 80;
+                PackageExportGUI.DrawPath(path, m_settings.FullPath);
+
+                string options = m_settings.ExportOptions.ToString();
+                if (m_settings.ProtectExistingPackage) options += "  ·  Protect Existing Package";
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField("Options", m_captionStyle, GUILayout.Width(76));
+                    EditorGUILayout.LabelField(options, EditorStyles.wordWrappedLabel);
+                }
+            }
+
+            if (m_missingAssetCount > 0 && !m_settings.HasMissingAssets)
+            {
+                issue = "A reference has changed or is invalid. Refresh the preview to check it.";
+            }
+            if (issue != null)
+            {
+                EditorGUILayout.HelpBox(issue, MessageType.Warning);
+            }
 
             if (m_hasFoldersWithoutRecurse)
             {
                 EditorGUILayout.HelpBox("The Recurse option is disabled: contents of the listed folders will not be exported.", MessageType.Warning);
-            }
-
-            if (m_missingAssetCount > 0)
-            {
-                EditorGUILayout.HelpBox(
-                    $"{m_missingAssetCount} missing or invalid asset reference(s) are omitted from the preview. Export will be blocked until they are fixed.",
-                    MessageType.Error);
             }
 
             if (m_unsupportedAssetCount > 0)
@@ -306,89 +333,95 @@ namespace DmytroUdovychenko.PackageExporterTool
                     MessageType.Info);
             }
 
-            EditorGUILayout.Space(5);
+            DrawSection("Assets", m_assetInfoList);
+            DrawSection("Dependencies", m_dependencyInfoList);
+            EditorGUILayout.EndScrollView();
 
-            // Assets list with sizes
-            if (m_assetInfoList.Count == 0 && m_dependencyInfoList.Count == 0)
+            using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField("No assets selected", EditorStyles.centeredGreyMiniLabel);
-            }
-            else
-            {
-                m_scrollPosition = EditorGUILayout.BeginScrollView(m_scrollPosition);
-
-                if (m_assetInfoList.Count > 0)
+                if (PackageExportGUI.Button("Refresh", PackageExporterConfig.PreviewButtonColor, GUILayout.Height(23)))
                 {
-                    EditorGUILayout.LabelField("Assets:", EditorStyles.boldLabel);
-
-                    foreach (AssetInfo assetInfo in m_assetInfoList)
+                    CalculateAssetInfo();
+                    Repaint();
+                }
+                using (new EditorGUI.DisabledScope(issue != null || m_missingAssetCount > 0 ||
+                                                  m_unsupportedAssetCount > 0 || m_assetInfoList.Count == 0))
+                {
+                    if (PackageExportGUI.Button("Export Package", PackageExporterConfig.ExportButtonColor, GUILayout.Height(23)))
                     {
-                        DrawAssetRow(assetInfo);
+                        PackageExporter.ExportPackageDelayed(m_settings);
                     }
                 }
-
-                if (m_dependencyInfoList.Count > 0)
-                {
-                    EditorGUILayout.Space(5);
-                    EditorGUILayout.LabelField($"Dependencies ({m_dependencyInfoList.Count}):", EditorStyles.boldLabel);
-
-                    foreach (AssetInfo dependencyInfo in m_dependencyInfoList)
-                    {
-                        DrawAssetRow(dependencyInfo);
-                    }
-                }
-
-                EditorGUILayout.EndScrollView();
             }
-
-            EditorGUILayout.Space(5);
-
-            // Actions
-            Color originalBackgroundColor = GUI.backgroundColor;
-            EditorGUILayout.BeginHorizontal();
-
-            GUI.backgroundColor = PackageExporterConfig.PreviewButtonColor;
-            if (GUILayout.Button("Refresh", GUILayout.Height(25)))
-            {
-                CalculateAssetInfo();
-            }
-
-            GUI.backgroundColor = PackageExporterConfig.ExportButtonColor;
-            if (GUILayout.Button("Export Package", GUILayout.Height(25)))
-            {
-                PackageExporter.ExportPackageDelayed(m_settings);
-            }
-
-            EditorGUILayout.EndHorizontal();
-            GUI.backgroundColor = originalBackgroundColor;
         }
 
-        private void DrawAssetRow(AssetInfo assetInfo)
+        // Fixed geometry keeps cached textures (including large folder icons) out of IMGUI's layout.
+        internal readonly struct AssetRowLayout
         {
-            EditorGUILayout.BeginHorizontal(EditorStyles.helpBox);
+            public readonly Rect Icon;
+            public readonly Rect Name;
+            public readonly Rect Location;
+            public readonly Rect Size;
 
-            Texture assetIcon = AssetDatabase.GetCachedIcon(assetInfo.Path);
-            GUIContent assetContent = new GUIContent(
-                Path.GetFileName(assetInfo.Path),
-                assetIcon,
-                $"Ping {assetInfo.Path}");
-
-            if (GUILayout.Button(assetContent, EditorStyles.label, GUILayout.Width(200)))
+            public AssetRowLayout(Rect row)
             {
-                Object asset = AssetDatabase.LoadMainAssetAtPath(assetInfo.Path);
+                Icon = new Rect(row.x + 6, row.center.y - IconSize / 2, IconSize, IconSize);
+                Size = new Rect(row.xMax - 78, row.y, 72, row.height);
+                float available = Mathf.Max(0, Size.x - Icon.xMax - 12);
+                float nameWidth = available < 235 ? available : Mathf.Min(240, available * 0.43f);
+                Name = new Rect(Icon.xMax + 6, row.y, nameWidth, row.height);
+                Location = new Rect(Name.xMax + 6, row.y, Mathf.Max(0, available - nameWidth - 6), row.height);
+            }
+        }
 
-                if (asset != null)
+        private void DrawSection(string title, List<AssetInfo> assets)
+        {
+            if (assets.Count == 0) return;
+
+            Rect header = EditorGUILayout.GetControlRect(false, RowHeight);
+            var columns = new AssetRowLayout(header);
+            GUI.Label(new Rect(header.x + 4, header.y, columns.Name.xMax - header.x - 4, header.height),
+                $"{title} ({assets.Count})", EditorStyles.boldLabel);
+            if (columns.Location.width > 0) GUI.Label(columns.Location, "Location", m_captionStyle);
+            GUI.Label(columns.Size, "Size", m_sizeStyle);
+
+            for (int i = 0; i < assets.Count; i++)
+            {
+                DrawAssetRow(assets[i], i);
+            }
+        }
+
+        private void DrawAssetRow(AssetInfo assetInfo, int index)
+        {
+            Rect row = EditorGUILayout.GetControlRect(false, RowHeight);
+            var columns = new AssetRowLayout(row);
+            if (Event.current.type == EventType.Repaint)
+            {
+                bool hover = row.Contains(Event.current.mousePosition);
+                if (hover || index % 2 == 0)
                 {
-                    EditorGUIUtility.PingObject(asset);
+                    Color tint = EditorGUIUtility.isProSkin ? Color.white : Color.black;
+                    tint.a = hover ? 0.12f : 0.055f;
+                    EditorGUI.DrawRect(row, tint);
                 }
+                Texture icon = AssetDatabase.GetCachedIcon(assetInfo.Path);
+                if (icon != null) GUI.DrawTexture(columns.Icon, icon, ScaleMode.ScaleToFit);
             }
 
-            EditorGUILayout.LabelField(assetInfo.Path, EditorStyles.miniLabel);
+            GUI.Label(columns.Name, PackageExportGUI.Fit(Path.GetFileName(assetInfo.Path), EditorStyles.label, columns.Name.width));
+            if (columns.Location.width > 0)
+            {
+                string location = Path.GetDirectoryName(assetInfo.Path)?.Replace('\\', '/') ?? "";
+                GUI.Label(columns.Location, PackageExportGUI.Fit(location, m_locationStyle, columns.Location.width), m_locationStyle);
+            }
+            GUI.Label(columns.Size, FormatSize(assetInfo.Size), m_sizeStyle);
 
-            GUILayout.FlexibleSpace();
-            EditorGUILayout.LabelField(FormatSize(assetInfo.Size), EditorStyles.miniBoldLabel, GUILayout.Width(80));
-
-            EditorGUILayout.EndHorizontal();
+            EditorGUIUtility.AddCursorRect(row, MouseCursor.Link);
+            if (GUI.Button(row, new GUIContent(string.Empty, $"Locate in Project: {assetInfo.Path}"), GUIStyle.none))
+            {
+                Object asset = AssetDatabase.LoadMainAssetAtPath(assetInfo.Path);
+                if (asset != null) EditorGUIUtility.PingObject(asset);
+            }
         }
     }
 }

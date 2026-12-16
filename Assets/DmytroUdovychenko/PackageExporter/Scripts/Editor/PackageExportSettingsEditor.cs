@@ -6,112 +6,147 @@
 // © 2024 Dmytro Udovychenko. All rights reserved.
 // ====================================================
 
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
 namespace DmytroUdovychenko.PackageExporterTool
 {
+    internal static class PackageExportGUI
+    {
+        internal static string GetExportIssue(PackageExportSettings settings)
+        {
+            if (settings.AssetsToExport == null || settings.AssetsToExport.Length == 0)
+                return "Add a file or folder from the Project window to export this preset.";
+            if (settings.HasMissingAssets)
+                return "Restore or remove missing asset references before exporting.";
+            if (!settings.TryGetExportPath(out _, out string error)) return error;
+            if (settings.ProtectExistingPackage && (settings.ExportOptions & ExportPackageOptions.Interactive) != 0)
+                return "Disable Interactive for a protected single export. Export All and CI do this automatically.";
+            return null;
+        }
+
+        internal static string Fit(string text, GUIStyle style, float width)
+        {
+            if (width <= 0) return string.Empty;
+            var content = new GUIContent(text);
+            if (style.CalcSize(content).x <= width) return text;
+            var bounds = new Rect(0, 0, width, EditorGUIUtility.singleLineHeight);
+            int length = style.GetCursorStringIndex(bounds, content, new Vector2(Mathf.Max(0, width - 18), bounds.center.y));
+            if (length > 0 && char.IsHighSurrogate(text[length - 1])) length--;
+            return text.Substring(0, length) + "…";
+        }
+
+        internal static void DrawPath(Rect rect, string path)
+        {
+            EditorGUI.SelectableLabel(rect, path, EditorStyles.textField);
+            GUI.Label(rect, new GUIContent(string.Empty, path), GUIStyle.none);
+        }
+
+        internal static bool Button(string text, Color color, params GUILayoutOption[] options)
+        {
+            Color previous = GUI.backgroundColor;
+            try
+            {
+                GUI.backgroundColor = color;
+                return GUILayout.Button(text, options);
+            }
+            finally
+            {
+                GUI.backgroundColor = previous;
+            }
+        }
+    }
+
     [CustomEditor(typeof(PackageExportSettings))]
     public class PackageExportSettingsEditor : Editor
     {
-        private GUIStyle m_dropAreaStyle;
         private GUIStyle m_labelStyle;
-        private GUIStyle m_exportButtonStyle;
-        private GUIStyle m_openButtonStyle;
-        private GUIStyle m_previewButtonStyle;
-
-        private void CreateButtonStyles()
-        {
-            m_exportButtonStyle = new GUIStyle(GUI.skin.button);
-            m_exportButtonStyle.fontStyle = FontStyle.Bold;
-
-            m_openButtonStyle = new GUIStyle(GUI.skin.button);
-            m_openButtonStyle.fontStyle = FontStyle.Bold;
-
-            m_previewButtonStyle = new GUIStyle(GUI.skin.button);
-            m_previewButtonStyle.fontStyle = FontStyle.Bold;
-        }
 
         public override void OnInspectorGUI()
         {
-            if (m_exportButtonStyle == null)
-            {
-                CreateButtonStyles();
-            }
-
             serializedObject.Update();
-
             PackageExportSettings settings = (PackageExportSettings)target;
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_exportFileName"));
+            serializedObject.ApplyModifiedProperties();
 
-            Color originalBackgroundColor = GUI.backgroundColor;
-
-            GUI.backgroundColor = PackageExporterConfig.ExportButtonColor;
-            if (GUILayout.Button("Export Package", m_exportButtonStyle))
+            bool narrow = EditorGUIUtility.currentViewWidth < 415;
+            using (new EditorGUILayout.HorizontalScope())
             {
-                PackageExporter.ExportPackageDelayed(settings);
-            }
-            
-            GUI.backgroundColor = originalBackgroundColor;
-            GUILayout.Space(5);
-
-            GUI.backgroundColor = PackageExporterConfig.OpenButtonColor;
-            if (GUILayout.Button("Choose Package Export Path", m_openButtonStyle))
-            {
-                string path = EditorUtility.SaveFolderPanel("Choose Package Export Path", "", "");
-
-                if (!string.IsNullOrEmpty(path))
+                if (narrow)
                 {
-                    Undo.RecordObject(settings, "Change Package Export Path");
-                    settings.SetFolderPath(path);
-                    EditorUtility.SetDirty(settings);
+                    GUILayout.Label("Export Path");
+                    GUILayout.FlexibleSpace();
+                }
+                else
+                {
+                    Rect row = EditorGUILayout.GetControlRect();
+                    float labelWidth = EditorGUIUtility.currentViewWidth < 510 ? 82 : EditorGUIUtility.labelWidth;
+                    GUI.Label(new Rect(row.x, row.y, labelWidth, row.height), "Export Path");
+                    row.xMin += labelWidth;
+                    PackageExportGUI.DrawPath(row, settings.FullPath);
+                }
+                if (PackageExportGUI.Button("Choose Folder…", PackageExporterConfig.OpenButtonColor, GUILayout.Width(110)))
+                {
+                    string path = EditorUtility.SaveFolderPanel("Choose Package Export Path", "", "");
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        Undo.RecordObject(settings, "Change Package Export Path");
+                        settings.SetFolderPath(path);
+                        EditorUtility.SetDirty(settings);
+                        GUIUtility.ExitGUI();
+                    }
                 }
             }
-            
-            GUI.backgroundColor = originalBackgroundColor;
-            GUILayout.Space(5);
-            
-            EditorGUILayout.LabelField("Export Path:", EditorStyles.miniBoldLabel);
-            EditorGUILayout.SelectableLabel(settings.FullPath, EditorStyles.textField, GUILayout.Height(EditorGUIUtility.singleLineHeight));
-            GUILayout.Space(5);
 
-            GUI.backgroundColor = PackageExporterConfig.PreviewButtonColor;
-            if (GUILayout.Button("Preview Export Details", m_previewButtonStyle))
+            if (narrow)
             {
-                PackageExportPreviewWindow.ShowWindow(settings);
-            }
-            GUI.backgroundColor = originalBackgroundColor;
-
-            GUILayout.Space(5);
-            SerializedProperty exportFileNameProperty = serializedObject.FindProperty("m_exportFileName");
-            EditorGUI.BeginChangeCheck();
-            EditorGUILayout.PropertyField(exportFileNameProperty, true);
-            if (EditorGUI.EndChangeCheck())
-            {
-                exportFileNameProperty.stringValue =
-                    PackageExportSettings.NormalizeExportFileName(exportFileNameProperty.stringValue);
-            }
-
-            if (!PackageExportSettings.TryValidateExportFileName(
-                    exportFileNameProperty.stringValue,
-                    out string fileNameError))
-            {
-                EditorGUILayout.HelpBox(fileNameError, MessageType.Error);
+                PackageExportGUI.DrawPath(EditorGUILayout.GetControlRect(), settings.FullPath);
             }
 
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_exportOptions"), true);
-            
-            DrawDragAndDropZone(settings);
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("m_protectExistingPackage"));
+            serializedObject.ApplyModifiedProperties();
 
-            GUILayout.Space(5);
+            string issue = PackageExportGUI.GetExportIssue(settings);
+            if (!settings.TryGetExportPath(out _, out string pathError))
+            {
+                EditorGUILayout.HelpBox(pathError, MessageType.Error);
+            }
+            else if (issue != null && !settings.HasMissingAssets)
+            {
+                EditorGUILayout.HelpBox(issue, MessageType.Warning);
+            }
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (PackageExportGUI.Button("Preview Export Details", PackageExporterConfig.PreviewButtonColor, GUILayout.Height(23)))
+                {
+                    PackageExportPreviewWindow.ShowWindow(settings);
+                }
+                using (new EditorGUI.DisabledScope(issue != null))
+                {
+                    if (PackageExportGUI.Button("Export Package", PackageExporterConfig.ExportButtonColor, GUILayout.Height(23)))
+                    {
+                        PackageExporter.ExportPackageDelayed(settings);
+                    }
+                }
+            }
+
+            DrawDragAndDropZone();
             DrawMissingAssetsWarning();
             EditorGUILayout.PropertyField(serializedObject.FindProperty("m_assetsToExport"), true);
-
             serializedObject.ApplyModifiedProperties();
         }
 
         private void DrawMissingAssetsWarning()
         {
             SerializedProperty assetsProperty = serializedObject.FindProperty("m_assetsToExport");
+            if (assetsProperty.arraySize == 0)
+            {
+                EditorGUILayout.HelpBox("Add a file or folder from the Project window to export this preset.", MessageType.Info);
+                return;
+            }
             int missingCount = 0;
 
             for (int i = 0; i < assetsProperty.arraySize; i++)
@@ -128,7 +163,7 @@ namespace DmytroUdovychenko.PackageExporterTool
             }
 
             EditorGUILayout.HelpBox(
-                $"{missingCount} asset reference(s) in the export list are missing or empty. The export will be aborted until they are fixed or removed.",
+                $"Missing or empty references: {missingCount}. Restore or remove them before exporting.",
                 MessageType.Warning);
 
             if (GUILayout.Button("Remove Missing References"))
@@ -147,131 +182,76 @@ namespace DmytroUdovychenko.PackageExporterTool
             GUILayout.Space(5);
         }
 
-        private void DrawDragAndDropZone(PackageExportSettings settings)
+        internal static void AppendDroppedAssets(SerializedProperty assetsProperty, Object[] draggedObjects)
         {
-            GUILayout.Space(10);
-            
-            if (m_dropAreaStyle == null)
+            HashSet<Object> existing = new HashSet<Object>();
+
+            for (int i = 0; i < assetsProperty.arraySize; i++)
             {
-                m_dropAreaStyle = new GUIStyle();
-                m_dropAreaStyle.normal.background = EditorGUIUtility.whiteTexture;
-                m_dropAreaStyle.alignment = TextAnchor.MiddleCenter;
-                m_dropAreaStyle.border = new RectOffset(3, 3, 3, 3);
+                existing.Add(assetsProperty.GetArrayElementAtIndex(i).objectReferenceValue);
             }
 
-            if (m_labelStyle == null)
-            {
-                m_labelStyle = new GUIStyle(EditorStyles.label);
-                m_labelStyle.alignment = TextAnchor.MiddleCenter;
-                m_labelStyle.fontStyle = FontStyle.Bold;
-            }
-            
-            Rect dropArea = GUILayoutUtility.GetRect(0, 60, GUILayout.ExpandWidth(true));
-            
-            Color originalColor = GUI.color;
-            Color originalBackgroundColor = GUI.backgroundColor;
-            
-            bool isDragging = Event.current.type == EventType.DragUpdated || Event.current.type == EventType.DragPerform;
-            bool isOverDropArea = dropArea.Contains(Event.current.mousePosition);
+            int newAssetsCount = 0;
 
-            if (isDragging && isOverDropArea)
+            foreach (Object draggedObject in draggedObjects)
             {
-                GUI.color = PackageExporterConfig.DragDropHoverColor;
-                GUI.backgroundColor = PackageExporterConfig.DragDropHoverBackgroundColor;
-            }
-            else
-            {
-                GUI.color = PackageExporterConfig.DragDropNormalColor;
-                GUI.backgroundColor = PackageExporterConfig.DragDropNormalBackgroundColor;
-            }
-            
-            m_dropAreaStyle.normal.textColor = GUI.color;
-            m_labelStyle.normal.textColor = GUI.color;
-
-            // Draw the drop area background
-            GUI.Box(dropArea, "", m_dropAreaStyle);
-            
-            Handles.color = GUI.color;
-            Handles.DrawSolidRectangleWithOutline(new Rect(dropArea.x - 1, dropArea.y - 1, dropArea.width + 2, dropArea.height + 2),
-                new Color(0, 0, 0, 0), GUI.color);
-            Handles.color = Color.white;
-            
-            string labelText = isDragging && isOverDropArea ? "Drop to add to export list" : "Drag & Drop Assets Here";
-            EditorGUI.LabelField(dropArea, labelText, m_labelStyle);
-            
-            GUI.color = originalColor;
-            GUI.backgroundColor = originalBackgroundColor;
-
-            // Handle drag and drop events
-            Event eventData = Event.current;
-            if (eventData.type is EventType.DragUpdated or EventType.DragPerform)
-            {
-                if (dropArea.Contains(eventData.mousePosition))
+                if (draggedObject == null || !existing.Add(draggedObject))
                 {
-                    DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
-
-                    if (eventData.type == EventType.DragPerform)
-                    {
-                        DragAndDrop.AcceptDrag();
-                        
-                        SerializedProperty assetsProperty = serializedObject.FindProperty("m_assetsToExport");
-                        
-                        System.Collections.Generic.List<Object> allAssets = new System.Collections.Generic.List<Object>();
-                        
-                        for (int i = 0; i < assetsProperty.arraySize; i++)
-                        {
-                            Object existingAsset = assetsProperty.GetArrayElementAtIndex(i).objectReferenceValue;
-                            if (existingAsset != null && !allAssets.Contains(existingAsset))
-                            {
-                                allAssets.Add(existingAsset);
-                            }
-                        }
-
-                        // Track how many new assets were added
-                        int newAssetsCount = 0;
-                        
-                        foreach (Object draggedObject in DragAndDrop.objectReferences)
-                        {
-                            if (draggedObject == null || allAssets.Contains(draggedObject))
-                            {
-                                continue;
-                            }
-
-                            string draggedAssetPath = AssetDatabase.GetAssetPath(draggedObject);
-
-                            // Scene objects and immutable package assets cannot be included
-                            // in a legacy .unitypackage export.
-                            if (!AssetDatabase.Contains(draggedObject) ||
-                                !PackageExporter.IsExportableAssetPath(draggedAssetPath))
-                            {
-                                Debug.LogWarning(
-                                    $"PackageExporter: '{draggedObject.name}' is not an exportable asset under the project's Assets folder and was skipped.");
-                                continue;
-                            }
-
-                            allAssets.Add(draggedObject);
-                            newAssetsCount++;
-                        }
-
-                        if (newAssetsCount > 0)
-                        {
-                            Debug.Log($"PackageExporter: Successfully added {newAssetsCount} asset(s) to export list via drag and drop.");
-                        }
-                        
-                        assetsProperty.ClearArray();
-
-                        for (int i = 0; i < allAssets.Count; i++)
-                        {
-                            assetsProperty.InsertArrayElementAtIndex(i);
-                            assetsProperty.GetArrayElementAtIndex(i).objectReferenceValue = allAssets[i];
-                        }
-                        
-                        serializedObject.ApplyModifiedProperties();
-                        EditorUtility.SetDirty(settings);
-                    }
-                    eventData.Use();
+                    continue;
                 }
+
+                string draggedAssetPath = AssetDatabase.GetAssetPath(draggedObject);
+
+                // Scene objects and immutable package assets cannot be included
+                // in a legacy .unitypackage export.
+                if (!AssetDatabase.Contains(draggedObject) ||
+                    !PackageExporter.IsExportableAssetPath(draggedAssetPath))
+                {
+                    Debug.LogWarning(
+                        $"PackageExporter: '{draggedObject.name}' is not an exportable asset under the project's Assets folder and was skipped.");
+                    continue;
+                }
+
+                // Rebuilding the array would silently discard unresolved GUIDs.
+                int index = assetsProperty.arraySize;
+                assetsProperty.arraySize = index + 1;
+                assetsProperty.GetArrayElementAtIndex(index).objectReferenceValue = draggedObject;
+                newAssetsCount++;
             }
+
+            if (newAssetsCount > 0)
+            {
+                Debug.Log($"PackageExporter: Successfully added {newAssetsCount} asset(s) to export list via drag and drop.");
+            }
+        }
+
+        private void DrawDragAndDropZone()
+        {
+            GUILayout.Space(5);
+            m_labelStyle ??= new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleCenter };
+            Rect dropArea = GUILayoutUtility.GetRect(0, 36, GUILayout.ExpandWidth(true));
+            Event eventData = Event.current;
+            bool over = dropArea.Contains(eventData.mousePosition) && DragAndDrop.objectReferences.Length > 0;
+            Color outline = over ? PackageExporterConfig.DragDropHoverColor : PackageExporterConfig.DragDropNormalColor;
+            Color fill = over ? PackageExporterConfig.DragDropHoverBackgroundColor : PackageExporterConfig.DragDropNormalBackgroundColor;
+
+            if (eventData.type == EventType.Repaint)
+            {
+                Handles.DrawSolidRectangleWithOutline(dropArea, fill, outline);
+                GUI.Label(dropArea, over ? "Drop to add to export list" : "Drag & Drop Assets Here", m_labelStyle);
+            }
+
+            if (over && eventData.type is EventType.DragUpdated or EventType.DragPerform)
+            {
+                DragAndDrop.visualMode = DragAndDropVisualMode.Copy;
+                if (eventData.type == EventType.DragPerform)
+                {
+                    DragAndDrop.AcceptDrag();
+                    AppendDroppedAssets(serializedObject.FindProperty("m_assetsToExport"), DragAndDrop.objectReferences);
+                }
+                eventData.Use();
+            }
+            GUILayout.Space(4);
         }
     }
 }
